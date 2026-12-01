@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""potofgold 1.0: merge old potfiles and extract unique password bytes, offline."""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import glob
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from potfile_parser import PARSER_REVISION, parse_record as parse_pot_record
+from potfile_io import source_lines
+
+VERSION = "1.0"
+PATTERNS = ("*.pot", "*.pot.*", "*.potfile", "*.potfile.*")
+
+
+def discover(inputs: list[str], recursive: bool = True) -> list[Path]:
+    files = set()
+    for value in inputs:
+        matches = [Path(value)] if Path(value).exists() else [Path(p) for p in glob.glob(value, recursive=recursive)]
+        if not matches:
+            raise ValueError(f"No matching input: {value}")
+        for match in matches:
+            if match.is_file():
+                files.add(match.resolve())
+            elif match.is_dir():
+                candidates = match.rglob("*") if recursive else match.glob("*")
+                for path in candidates:
+                    if not path.is_file() or not any(fnmatch.fnmatchcase(path.name.lower(), p) for p in PATTERNS):
+                        continue
+                    if any(part.lower().startswith(("results-", ".potofgold-")) or part in {".git", "__pycache__"}
+                           for part in path.relative_to(match).parts[:-1]):
+                        continue
+                    files.add(path.resolve())
+    if not files:
+        raise ValueError("No potfiles found; pass explicit files or directories containing .pot/.potfile files and backups.")
+    return sorted(files)
+
+
+def parse_record(line: bytes, separator: bytes = b":", field=None, dialect="auto"):
+    return parse_pot_record(line, separator, field, dialect)
+
+
+def build(files: list[Path], output_root: Path, separator=b":", field=None, strict=False, progress=None, wordlists=None, dialect="auto") -> tuple[Path, dict]:
+    """Stage outputs privately, then publish a complete timestamped run atomically."""
+    if not separator or b"\n" in separator or b"\r" in separator or (field is not None and field < 1):
+        raise ValueError("Use a nonempty separator without newlines, and password field >= 1")
+    output_root = output_root.resolve()
+    wordlists = sorted({p.resolve() for p in wordlists or []})
+    wordlist_paths = set(wordlists)
+    sources = [(p, "potfile") for p in files if p.resolve() not in wordlist_paths]
+    sources += [(p, "plaintext") for p in wordlists]
+    output_root.mkdir(parents=True, exist_ok=True)
+    final = output_root / datetime.now().strftime("results-%Y%m%d-%H%M%S-%f")
+    summary = {"version": VERSION, "parser_revision": PARSER_REVISION, "input_format": dialect,
+               "created": datetime.now().astimezone().isoformat(),
+               "separator_hex": separator.hex(), "password_field": field,
+               "input_lines": 0, "blank_lines": 0, "valid_records": 0, "wordlist_records": 0,
+               "rejected_records": 0, "crlf_lines": 0, "sources": []}
+    with tempfile.TemporaryDirectory(prefix=".potofgold-", dir=output_root) as staging:
+        stage = Path(staging)
+        publish = stage / "publish"
+        publish.mkdir()
+        connection = sqlite3.connect(stage / "dedup.sqlite")
+        try:
+            # This database is disposable scratch, never a published result.
+            # Crash recovery rebuilds from unchanged inputs instead of a journal.
+            connection.execute("PRAGMA journal_mode = OFF")
+            connection.execute("PRAGMA synchronous = OFF")
+            connection.execute("PRAGMA cache_size = -16384")
+            connection.execute("PRAGMA temp_store = FILE")
+            connection.execute("CREATE TABLE entries (record BLOB PRIMARY KEY, hash BLOB NOT NULL, password BLOB NOT NULL) WITHOUT ROWID")
+            connection.execute("CREATE TABLE passwords (password BLOB PRIMARY KEY) WITHOUT ROWID")
+            with (publish / "rejected.jsonl").open("w", encoding="utf-8") as rejects:
+                for index, (source, source_format) in enumerate(sources, 1):
+                    if progress:
+                        progress(f"Reading {index}/{len(sources)} ({source_format}): {source.name}")
+                    info = {"path": str(source), "format": source_format, "lines": 0, "valid": 0, "rejected": 0}
+                    digest = hashlib.sha256()
+                    for number, line, raw, hygiene in source_lines(source):
+                        digest.update(raw)
+                        info["lines"] += 1
+                        summary["input_lines"] += 1
+                        summary["crlf_lines"] += hygiene['crlf_lines']
+                        summary['utf8_bom_files'] = summary.get('utf8_bom_files', 0)+hygiene['utf8_bom']
+                        summary['bare_cr_bytes'] = summary.get('bare_cr_bytes', 0)+hygiene['bare_cr_bytes']
+                        if not line and source_format == "potfile":
+                            summary["blank_lines"] += 1
+                            continue
+                        try:
+                            if source_format == "potfile":
+                                hash_part, password = parse_record(line, separator, field, dialect)
+                            else:
+                                password = line  # Plaintext is literal, including $HEX[] and colons.
+                        except ValueError as error:
+                            if strict:
+                                raise ValueError(f"{source.name}:{number}: {error}") from error
+                            rejects.write(json.dumps({"source": str(source), "line": number,
+                                                      "reason": str(error), "record_hex": line.hex()}) + "\n")
+                            info["rejected"] += 1
+                            summary["rejected_records"] += 1
+                            continue
+                        if source_format == "potfile":
+                            connection.execute("INSERT OR IGNORE INTO entries VALUES (?, ?, ?)", (line, hash_part, password))
+                            summary["valid_records"] += 1
+                        else:
+                            summary["wordlist_records"] += 1
+                        connection.execute("INSERT OR IGNORE INTO passwords VALUES (?)", (password,))
+                        info["valid"] += 1
+                        if (summary["valid_records"] + summary["wordlist_records"]) % 10000 == 0:
+                            connection.commit()
+                    info["sha256"] = digest.hexdigest()
+                    summary["sources"].append(info)
+            connection.commit()
+            if not summary["valid_records"] and not summary["wordlist_records"]:
+                raise ValueError("No valid input records found; no results were published")
+            summary["unique_entries"] = connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+            summary["unique_passwords"] = connection.execute("SELECT COUNT(*) FROM passwords").fetchone()[0]
+            summary["duplicate_records"] = summary["valid_records"] - summary["unique_entries"]
+            # Preserve competing mappings instead of silently selecting a password.
+            connection.execute("CREATE INDEX by_hash ON entries(hash)")
+            summary["conflicting_hashes"] = connection.execute(
+                "SELECT COUNT(*) FROM (SELECT hash FROM entries GROUP BY hash HAVING COUNT(DISTINCT password) > 1)"
+            ).fetchone()[0]
+            with (publish / "merged.potfile").open("wb") as merged:
+                for record, hash_part, password in connection.execute("SELECT record, hash, password FROM entries ORDER BY record"):
+                    # Appending LF to a literal trailing CR would create a CRLF boundary
+                    # and lose a password byte on the next read. HEX preserves it.
+                    if record.endswith(b"\r"):
+                        record = hash_part + separator + b"$HEX[" + password.hex().encode("ascii") + b"]"
+                    merged.write(record + b"\n")
+            summary["plaintext_passwords"] = 0
+            summary["newline_passwords_omitted"] = 0
+            with (publish / "passwords.txt").open("wb") as plain, (publish / "passwords.hex.txt").open("w", encoding="ascii", newline="\n") as hexadecimal:
+                for (password,) in connection.execute("SELECT password FROM passwords ORDER BY password"):
+                    hexadecimal.write(password.hex() + "\n")
+                    if b"\n" in password or b"\r" in password:
+                        summary["newline_passwords_omitted"] += 1
+                    else:
+                        plain.write(password + b"\n")
+                        summary["plaintext_passwords"] += 1
+            (publish / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            outputs = {}
+            for role, name in (('merged', 'merged.potfile'), ('passwords', 'passwords.txt'), ('passwords_hex', 'passwords.hex.txt')):
+                value = hashlib.sha256()
+                with (publish/name).open('rb') as stream:
+                    for chunk in iter(lambda: stream.read(1024*1024), b''):
+                        value.update(chunk)
+                outputs[role] = {'path': name, 'sha256': value.hexdigest()}
+            export = {'schema': 'potofgold.export.v1', 'version': VERSION, 'parser_revision': PARSER_REVISION,
+                      'input_format': dialect, 'separator_hex': separator.hex(), 'password_field': field,
+                      'counts': {key: summary[key] for key in ('valid_records', 'wordlist_records', 'unique_entries', 'unique_passwords', 'rejected_records', 'conflicting_hashes')},
+                      'outputs': outputs}
+            (publish/'export.json').write_text(json.dumps(export, indent=2)+'\n', encoding='utf-8')
+            log = [f"potofgold {VERSION}", f"Created: {summary['created']}"]
+            for key in ("input_lines", "blank_lines", "valid_records", "wordlist_records", "rejected_records", "unique_entries",
+                        "duplicate_records", "unique_passwords", "plaintext_passwords", "newline_passwords_omitted", "conflicting_hashes", "crlf_lines"):
+                log.append(f"{key}: {summary[key]:,}")
+            log.append("Source files were read only. See summary.json for input SHA-256 digests.")
+            (publish / "run.log").write_text("\n".join(log) + "\n", encoding="utf-8")
+        finally:
+            connection.close()
+        # A same-volume rename prevents partially written results appearing as a run.
+        publish.rename(final)
+    return final, summary
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inputs", nargs="*", help="Potfiles, directories, or quoted wildcard patterns")
+    parser.add_argument("--wordlist", action="append", default=[], help="Plaintext password file or wildcard; repeat to add multiple files, excluding them from potfile parsing")
+    parser.add_argument("--version", action="version", version=f"potofgold {VERSION}")
+    parser.add_argument("-o", "--output-root", type=Path, default=Path.cwd(), help="Parent of a new results-timestamp folder")
+    parser.add_argument("--no-recursive", action="store_true", help="Scan only the top level of input directories")
+    parser.add_argument("--separator", default=":", help="Potfile separator (default colon)")
+    parser.add_argument("--format", choices=["auto", "hashcat", "john"], default="auto", help="Hashcat uses its canonical final-separator/HEX convention; auto rejects unknown multi-field layouts")
+    parser.add_argument("--password-field", type=int, help="Explicit layout override: number of separators before password")
+    parser.add_argument('--normalize', action='store_true', help='Write normalized copies only, without merging or extracting')
+    parser.add_argument('--input-encoding', default='auto', help='Normalization only: BOM-based auto, bytes, or an explicit text codec')
+    parser.add_argument('--line-endings', choices=('lf', 'crlf', 'preserve'), default='lf', help='Normalization output record endings')
+    parser.add_argument('--cr-is-newline', action='store_true', help='Normalization only: explicitly interpret standalone CR as a record ending')
+    parser.add_argument("--strict", action="store_true", help="Fail on the first malformed record without publishing results")
+    args = parser.parse_args(argv)
+    if not args.inputs and not args.wordlist:
+        parser.error("Provide potfile inputs or --wordlist")
+    try:
+        files = discover(args.inputs, not args.no_recursive) if args.inputs else []
+        wordlists = discover(args.wordlist, not args.no_recursive) if args.wordlist else []
+        if args.normalize:
+            from normalize_inputs import normalize_files
+            result, audit = normalize_files(files+wordlists, args.output_root, args.input_encoding, args.line_endings, args.cr_is_newline, wordlists)
+            print(f'potofgold {VERSION}: normalized {len(audit["sources"])} files without modifying sources')
+            print(f'Results: {result}')
+            return 0
+        if args.input_encoding != 'auto' or args.line_endings != 'lf' or args.cr_is_newline:
+            raise ValueError('Encoding/line-ending conversion options require --normalize')
+        result, summary = build(files, args.output_root, args.separator.encode("utf-8"), args.password_field,
+                                args.strict, progress=lambda message: print(message, file=sys.stderr, flush=True), wordlists=wordlists, dialect=args.format)
+    except (OSError, ValueError, LookupError, sqlite3.Error) as error:
+        print(f"potofgold: {error}", file=sys.stderr)
+        return 1
+    print(f"potofgold {VERSION}: {summary['valid_records']:,} records -> {summary['unique_entries']:,} unique entries, {summary['unique_passwords']:,} unique passwords")
+    print(f"Rejected: {summary['rejected_records']:,}; conflicting hashes: {summary['conflicting_hashes']:,}")
+    print(f"Additional plaintext records: {summary['wordlist_records']:,}")
+    print(f"Results: {result}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
