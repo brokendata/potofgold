@@ -1,0 +1,42 @@
+# Python and local builds
+__pycache__/
+*.py[cod]
+.venv/
+/dist/
+
+# Local assessment inputs and results
+/testdata/
+/inputs/
+/results/
+results-*/
+.potofgold-*/
+*.pot
+*.pot.*
+*.potfile
+*.potfile.*
+passwords.txt
+passwords.hex.txt
+rejected.jsonl
+summary.json
+normalization.json
+export.json
+run.log
+
+# Archived local shell workflows and scratch data
+/*.sh
+/scratch.txt
+/try-*.txt
+
+# Credentials, editor and OS files
+.env
+.env.*
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Reviewed synthetic demonstration from perp
+!/sample/recovery.potfile
+!/sample/duplicates.potfile.old
