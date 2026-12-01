@@ -100,7 +100,7 @@ That option cannot be combined with `--line-endings preserve`. Only the initial
 BOM is removed. Arbitrary password bytes are supported; binary databases such as
 `NTDS.dit`, archives, and executables need appropriate separate extraction.
 
-## 🔗 Reporting with perp
+## 🔗 Reporting with [perp](https://github.com/brokendata/perp)
 
 ```bash
 # Distinct hash/password entries; retains hash-type context
