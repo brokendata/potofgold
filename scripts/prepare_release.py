@@ -1,4 +1,5 @@
 """Build a local, allowlisted release archive without Git or network access."""
+import argparse
 import hashlib
 import json
 import re
@@ -8,6 +9,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    'pyproject.toml', 'MANIFEST.in', '__init__.py', '_version.py',
+    'docs/development.md', 'AGENTS.md',
     '.gitignore', 'README.md', 'CHANGELOG.md', 'potofgold.py', 'terminal_ui.py',
     'potfile_parser.py', 'potfile_io.py', 'normalize_inputs.py',
     'tests/test_potofgold.py', 'tests/test_potfile_parser.py',
@@ -21,6 +24,9 @@ FILES = (
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path, default=ROOT/'dist', help='Destination for newly built release archives')
+    args = parser.parse_args()
     import sys
     sys.path.insert(0, str(ROOT))
     from potofgold import VERSION
@@ -56,8 +62,8 @@ def main():
             raise ValueError(f'Potential personal path or credential in {name}; review required')
         contents[name] = data
 
-    output = ROOT / 'dist'
-    output.mkdir(exist_ok=True)
+    output = args.output_dir.resolve()
+    output.mkdir(parents=True, exist_ok=True)
     archive_path = output / f'potofgold-{VERSION}.zip'
     with ZipFile(archive_path, 'w', compression=ZIP_DEFLATED) as archive:
         for name, data in sorted(contents.items()):

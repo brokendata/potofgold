@@ -40,3 +40,7 @@ Thumbs.db
 # Reviewed synthetic demonstration from perp
 !/sample/recovery.potfile
 !/sample/duplicates.potfile.old
+
+# Python package builds
+/build/
+/*.egg-info/

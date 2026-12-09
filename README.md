@@ -1,27 +1,41 @@
 ![pot of gold — terminal pot with gold and hex bytes](assets/potofgold-logo.png)
 
+[![Release](https://img.shields.io/github/v/release/brokendata/potofgold)](https://github.com/brokendata/potofgold/releases/latest)
+[![Python requirement](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](#installation)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-64748b)](#installation)
+
 # potofgold
 
 **Clean potfiles. Keep the bytes. Find the gold.**
 
-An independent Python tool for consolidating Hashcat/John potfiles and extracting
-deduplicated passwords. Optional copy-based normalization handles BOMs, encodings,
-and record endings before parsing. Sources are never modified.
+Combine old potfiles, remove duplicates, and save reusable password lists.
+Normalize copied files when encodings or line endings need attention, then send
+the cleaned results to [perp](https://github.com/brokendata/perp) for reporting.
+Your original files stay unchanged.
 
-## Release 1.1
+## Release 1.2
 
-- 🖥️ ASCII terminal banner with version and live byte-based read progress.
-- ⏱️ Processing phases, elapsed time, and completed-file normalization progress.
-- 🎛️ `--no-banner`, `--no-colour` / `--no-color`, and `NO_COLOR` support.
-- 📄 Plain redirected output for scripts and logs, with no extra runtime packages.
-- 🎬 Synthetic terminal demo in GIF and asciicast formats.
+- 📦 Install the `potofgold` command with pipx, alongside perp.
+- 🧭 Clearer quick start, normalization guidance, and project information.
+- 🎬 Updated terminal demo with the v1.2 banner and output options.
 
 [Full changelog](CHANGELOG.md)
 
+## Installation
+
+Requires Python 3.10+ on Linux, macOS, or Windows; no extra runtime packages.
+From this checkout, install an isolated command with pipx:
+
+```bash
+pipx install .
+potofgold --help
+```
+
+On Kali, prefer apt for Python and pipx. Direct-script use is also supported:
+
 ## Quick start
 
-Requires Python 3.10+; no third-party packages, PowerShell, or external conversion
-utilities. Run from this project directory. On Windows, use `python` for `python3`.
+Run from this project directory. On Windows, use `python` for `python3`.
 
 ```bash
 python3 ./potofgold.py ./inputs --format hashcat --output-root ./cleaned
@@ -39,8 +53,7 @@ layouts require explicit separator/password-field settings.
 ## 🧪 Try the synthetic sample
 
 The [sample](sample/README.md) reuses perp's invented account-demo recoveries,
-with a BOM/CRLF duplicate file to demonstrate consolidation. No assessment data
-is included. The private local `testdata/` directory is excluded from releases.
+with a BOM/CRLF duplicate file to demonstrate consolidation. All credentials in the sample are invented.
 
 ```bash
 python3 ./potofgold.py ./sample --format hashcat --output-root ./cleaned
@@ -139,30 +152,10 @@ python3 ../perp/perp.py --potofgold-run ./cleaned/results-TIMESTAMP --potofgold-
 ```
 
 perp validates the selected output checksum and uses manifest parsing settings.
-The projects exchange files, without importing or launching each other.
 Deduplication removes original occurrence frequencies. Password-only mode has no
 hash-type context. Supply a full account inventory to perp for account-based rates.
 
-## Development
+## Contributing
 
-```bash
-python3 -B -m unittest discover -s tests -q
-python3 scripts/prepare_release.py
-```
-
-`potfile_parser.py` and `potfile_io.py` are shared snapshots with perp. Keep them
-identical and run both test suites after shared changes. The optional integration
-test uses a sibling perp checkout or a `PERP_SCRIPT` environment variable.
-The release builder allowlists source, tests, and documentation; local inputs,
-results, and legacy shell scripts are excluded.
-
-Rebuild the terminal GIF and asciicast from the synthetic sample:
-
-```bash
-python3 scripts/build_terminal_demo.py
-```
-
-Only the GIF builder needs Pillow. On Kali, use `sudo apt install python3-pil`.
-On macOS/Windows, install `Pillow` inside a development virtual environment with
-that environment's `python -m pip install Pillow`. Potofgold itself needs no extra
-packages. The builder supports `--font PATH` for a monospace font.
+See [development and packaging](docs/development.md) for tests, demo rebuilds,
+and release preparation.

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "potofgold"
+dynamic = ["version"]
+description = "Clean potfiles and save reusable password lists"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+potofgold = "potofgold.potofgold:main"
+
+[project.urls]
+Repository = "https://github.com/brokendata/potofgold"
+Issues = "https://github.com/brokendata/potofgold/issues"
+Changelog = "https://github.com/brokendata/potofgold/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["potofgold"]
+package-dir = {"potofgold" = "."}
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "potofgold._version.__version__"}
+
+[project.optional-dependencies]
+media = ["Pillow>=10"]
+dev = ["build", "Pillow>=10"]

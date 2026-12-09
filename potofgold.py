@@ -13,11 +13,23 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from potfile_parser import PARSER_REVISION, parse_record as parse_pot_record
-from potfile_io import source_lines
-from terminal_ui import TerminalUI, safe_text
+if __package__:
+    from .potfile_parser import PARSER_REVISION, parse_record as parse_pot_record
+else:
+    from potfile_parser import PARSER_REVISION, parse_record as parse_pot_record
+if __package__:
+    from .potfile_io import source_lines
+else:
+    from potfile_io import source_lines
+if __package__:
+    from .terminal_ui import TerminalUI, safe_text
+else:
+    from terminal_ui import TerminalUI, safe_text
 
-VERSION = "1.1"
+if __package__:
+    from ._version import __version__ as VERSION
+else:
+    from _version import __version__ as VERSION
 PATTERNS = ("*.pot", "*.pot.*", "*.potfile", "*.potfile.*")
 
 
@@ -216,7 +228,10 @@ def main(argv=None) -> int:
         files = discover(args.inputs, not args.no_recursive) if args.inputs else []
         wordlists = discover(args.wordlist, not args.no_recursive) if args.wordlist else []
         if args.normalize:
-            from normalize_inputs import normalize_files
+            if __package__:
+                from .normalize_inputs import normalize_files
+            else:
+                from normalize_inputs import normalize_files
             result, audit = normalize_files(files+wordlists, args.output_root, args.input_encoding, args.line_endings, args.cr_is_newline, wordlists, on_progress=ui.update)
             ui.done('Normalization complete; source files unchanged')
             print(f'potofgold {VERSION}: normalized {len(audit["sources"])} files without modifying sources')

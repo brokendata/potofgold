@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2
+
+- Install the `potofgold` command in an isolated environment with pipx.
+- Clearer project info bar, quick start, and normalization guidance.
+- Install alongside perp with separate package modules and a consistent version display.
+- Refreshed synthetic terminal demo for v1.2.
+
+
 ## 1.1
 
 - ASCII terminal banner with version, byte-based read progress, processing phases,

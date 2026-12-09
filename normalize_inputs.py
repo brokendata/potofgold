@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 import tempfile
 
-from potfile_io import BOMS, UTF8_BOM
+if __package__:
+    from .potfile_io import BOMS, UTF8_BOM
+else:
+    from potfile_io import BOMS, UTF8_BOM
 
 
 def digest(path):
