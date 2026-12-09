@@ -8,12 +8,15 @@ An independent Python tool for consolidating Hashcat/John potfiles and extractin
 deduplicated passwords. Optional copy-based normalization handles BOMs, encodings,
 and record endings before parsing. Sources are never modified.
 
-## Release 1.0
+## Release 1.1
 
-- 🧹 Disk-backed deduplication, competing-mapping detection, and rejected-record audits.
-- 🧬 Lossless hex password export, including control bytes and empty passwords.
-- 📄 Explicit encoding and LF/CRLF normalization into separate copies.
-- 🔗 Checksum-verified file handoff to [perp](https://github.com/brokendata/perp) 1.2+.
+- 🖥️ ASCII terminal banner with version and live byte-based read progress.
+- ⏱️ Processing phases, elapsed time, and completed-file normalization progress.
+- 🎛️ `--no-banner`, `--no-colour` / `--no-color`, and `NO_COLOR` support.
+- 📄 Plain redirected output for scripts and logs, with no extra runtime packages.
+- 🎬 Synthetic terminal demo in GIF and asciicast formats.
+
+[Full changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -45,6 +48,27 @@ python3 ./potofgold.py ./sample --format hashcat --output-root ./cleaned
 
 Expect **7 input records → 5 distinct entries and 5 distinct passwords**.
 
+## Terminal preview
+
+![potofgold terminal banner, progress, and plain-output options](assets/terminal-demo.gif)
+
+The ASCII pot and version appear in interactive terminals. Progress reports bytes
+read, phase changes, elapsed time, and completed normalization files. It writes to
+stderr; final counts and the result path remain on stdout. Redirected output is
+plain text, without artwork, ANSI codes, or carriage-return animation.
+
+```bash
+python3 ./potofgold.py ./sample --format hashcat
+python3 ./potofgold.py ./sample --no-banner --no-colour
+```
+
+`--no-banner` hides only the artwork. `--no-colour` (also `--no-color`) disables
+ANSI colours while keeping interactive progress. A nonempty `NO_COLOR` environment
+variable also disables colours; `TERM=dumb` disables live redraws.
+
+The animation records the synthetic sample, with playback paced for readability.
+[Download the asciicast](assets/terminal-demo.cast) for `asciinema play`.
+
 ## Options
 
 | Option | Purpose | Default |
@@ -61,6 +85,8 @@ Expect **7 input records → 5 distinct entries and 5 distinct passwords**.
 | `--input-encoding NAME` | Normalization: BOM-based `auto`, `bytes`, or explicit codec. | `auto` |
 | `--line-endings lf\|crlf\|preserve` | Normalization record endings. | `lf` |
 | `--cr-is-newline` | Normalization: interpret bare CR as a record break. | Preserve bare CR |
+| `--no-banner` | Hide terminal artwork; retain progress and results. | Auto-hidden when redirected |
+| `--no-colour`, `--no-color` | Disable ANSI colours; also honours `NO_COLOR`. | Auto-detect terminal |
 | `--version`, `-h` / `--help` | Version or command help. | — |
 
 ## Outputs
@@ -129,3 +155,14 @@ identical and run both test suites after shared changes. The optional integratio
 test uses a sibling perp checkout or a `PERP_SCRIPT` environment variable.
 The release builder allowlists source, tests, and documentation; local inputs,
 results, and legacy shell scripts are excluded.
+
+Rebuild the terminal GIF and asciicast from the synthetic sample:
+
+```bash
+python3 scripts/build_terminal_demo.py
+```
+
+Only the GIF builder needs Pillow. On Kali, use `sudo apt install python3-pil`.
+On macOS/Windows, install `Pillow` inside a development virtual environment with
+that environment's `python -m pip install Pillow`. Potofgold itself needs no extra
+packages. The builder supports `--font PATH` for a monospace font.

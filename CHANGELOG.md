@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1
+
+- ASCII terminal banner with version, byte-based read progress, processing phases,
+  elapsed time, and normalization file progress.
+- Optional `--no-banner` / `--no-colour` (`--no-color`), `NO_COLOR` support,
+  and automatic plain redirected output.
+- Reproducible synthetic terminal demo in GIF and asciicast formats.
+
 ## 1.0
 
 - Standalone Python cleanup pipeline with disk-backed deduplication and source preservation.

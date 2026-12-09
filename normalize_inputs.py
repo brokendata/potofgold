@@ -70,7 +70,7 @@ def normalize_one(source, target, encoding='auto', endings='lf', cr_is_newline=F
     return info
 
 
-def normalize_files(files, output_root, encoding='auto', endings='lf', cr_is_newline=False, wordlists=()):
+def normalize_files(files, output_root, encoding='auto', endings='lf', cr_is_newline=False, wordlists=(), on_progress=None):
     if endings not in ('lf', 'crlf', 'preserve') or (endings == 'preserve' and cr_is_newline):
         raise ValueError('Choose lf/crlf/preserve; --cr-is-newline requires lf or crlf')
     if encoding not in ('auto', 'bytes'):
@@ -84,6 +84,8 @@ def normalize_files(files, output_root, encoding='auto', endings='lf', cr_is_new
     final = output_root/datetime.now().strftime('results-%Y%m%d-%H%M%S-%f')
     audit = {'schema': 'potofgold.normalization.v1', 'created': datetime.now().astimezone().isoformat(),
              'line_endings': endings, 'cr_is_newline': cr_is_newline, 'sources': []}
+    if on_progress:
+        on_progress({'phase': 'normalize', 'label': f'Normalizing {len(files)} files', 'completed': 0, 'total': len(files)})
     with tempfile.TemporaryDirectory(prefix='.potofgold-', dir=output_root) as temporary:
         publish = Path(temporary)/'publish'
         (publish/'normalized').mkdir(parents=True)
@@ -93,6 +95,10 @@ def normalize_files(files, output_root, encoding='auto', endings='lf', cr_is_new
             audit['sources'].append({'path': str(source), 'source_role': 'wordlist' if source in wordlists else 'potfile',
                 'input_sha256': digest(source), 'output_path': target.relative_to(publish).as_posix(),
                 'output_sha256': digest(target), **info})
+            if on_progress:
+                on_progress({'phase': 'normalize', 'label': f'Normalized {index}/{len(files)} files', 'completed': index, 'total': len(files)})
+        if on_progress:
+            on_progress({'phase': 'publish', 'label': 'Writing conversion audit and publishing copies'})
         (publish/'normalization.json').write_text(json.dumps(audit, indent=2)+'\n', encoding='utf-8')
         publish.rename(final)
     return final, audit

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""potofgold 1.0: merge old potfiles and extract unique password bytes, offline."""
+"""potofgold 1.1: merge old potfiles and extract unique password bytes, offline."""
 from __future__ import annotations
 
 import argparse
@@ -15,8 +15,9 @@ from datetime import datetime
 from pathlib import Path
 from potfile_parser import PARSER_REVISION, parse_record as parse_pot_record
 from potfile_io import source_lines
+from terminal_ui import TerminalUI, safe_text
 
-VERSION = "1.0"
+VERSION = "1.1"
 PATTERNS = ("*.pot", "*.pot.*", "*.potfile", "*.potfile.*")
 
 
@@ -47,7 +48,7 @@ def parse_record(line: bytes, separator: bytes = b":", field=None, dialect="auto
     return parse_pot_record(line, separator, field, dialect)
 
 
-def build(files: list[Path], output_root: Path, separator=b":", field=None, strict=False, progress=None, wordlists=None, dialect="auto") -> tuple[Path, dict]:
+def build(files: list[Path], output_root: Path, separator=b":", field=None, strict=False, progress=None, wordlists=None, dialect="auto", on_progress=None) -> tuple[Path, dict]:
     """Stage outputs privately, then publish a complete timestamped run atomically."""
     if not separator or b"\n" in separator or b"\r" in separator or (field is not None and field < 1):
         raise ValueError("Use a nonempty separator without newlines, and password field >= 1")
@@ -56,6 +57,13 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
     wordlist_paths = set(wordlists)
     sources = [(p, "potfile") for p in files if p.resolve() not in wordlist_paths]
     sources += [(p, "plaintext") for p in wordlists]
+    total_bytes = sum(path.stat().st_size for path, _ in sources) if on_progress else 0
+    read_bytes = 0
+    last_report = 0
+    def report(phase, label, **values):
+        if on_progress:
+            on_progress({'phase': phase, 'label': label, **values})
+    report('read', f'Reading {len(sources)} input files', completed=0, total=total_bytes, records=0)
     output_root.mkdir(parents=True, exist_ok=True)
     final = output_root / datetime.now().strftime("results-%Y%m%d-%H%M%S-%f")
     summary = {"version": VERSION, "parser_revision": PARSER_REVISION, "input_format": dialect,
@@ -87,6 +95,11 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
                         digest.update(raw)
                         info["lines"] += 1
                         summary["input_lines"] += 1
+                        read_bytes += len(raw)
+                        if read_bytes - last_report >= 65536:
+                            report('read', f'Reading {index}/{len(sources)}: {source.name}',
+                                   completed=read_bytes, total=total_bytes, records=summary['input_lines'])
+                            last_report = read_bytes
                         summary["crlf_lines"] += hygiene['crlf_lines']
                         summary['utf8_bom_files'] = summary.get('utf8_bom_files', 0)+hygiene['utf8_bom']
                         summary['bare_cr_bytes'] = summary.get('bare_cr_bytes', 0)+hygiene['bare_cr_bytes']
@@ -115,11 +128,14 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
                         info["valid"] += 1
                         if (summary["valid_records"] + summary["wordlist_records"]) % 10000 == 0:
                             connection.commit()
+                    report('read', f'Read {index}/{len(sources)} input files', completed=read_bytes,
+                           total=total_bytes, records=summary['input_lines'])
                     info["sha256"] = digest.hexdigest()
                     summary["sources"].append(info)
             connection.commit()
             if not summary["valid_records"] and not summary["wordlist_records"]:
                 raise ValueError("No valid input records found; no results were published")
+            report('analyse', 'Deduplicating and checking conflicting mappings')
             summary["unique_entries"] = connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
             summary["unique_passwords"] = connection.execute("SELECT COUNT(*) FROM passwords").fetchone()[0]
             summary["duplicate_records"] = summary["valid_records"] - summary["unique_entries"]
@@ -128,6 +144,7 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
             summary["conflicting_hashes"] = connection.execute(
                 "SELECT COUNT(*) FROM (SELECT hash FROM entries GROUP BY hash HAVING COUNT(DISTINCT password) > 1)"
             ).fetchone()[0]
+            report('write', 'Writing merged entries and lossless password exports')
             with (publish / "merged.potfile").open("wb") as merged:
                 for record, hash_part, password in connection.execute("SELECT record, hash, password FROM entries ORDER BY record"):
                     # Appending LF to a literal trailing CR would create a CRLF boundary
@@ -146,6 +163,7 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
                         plain.write(password + b"\n")
                         summary["plaintext_passwords"] += 1
             (publish / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            report('verify', 'Checksumming exports and writing manifest')
             outputs = {}
             for role, name in (('merged', 'merged.potfile'), ('passwords', 'passwords.txt'), ('passwords_hex', 'passwords.hex.txt')):
                 value = hashlib.sha256()
@@ -167,6 +185,7 @@ def build(files: list[Path], output_root: Path, separator=b":", field=None, stri
         finally:
             connection.close()
         # A same-volume rename prevents partially written results appearing as a run.
+        report('publish', 'Publishing complete result folder')
         publish.rename(final)
     return final, summary
 
@@ -186,29 +205,38 @@ def main(argv=None) -> int:
     parser.add_argument('--line-endings', choices=('lf', 'crlf', 'preserve'), default='lf', help='Normalization output record endings')
     parser.add_argument('--cr-is-newline', action='store_true', help='Normalization only: explicitly interpret standalone CR as a record ending')
     parser.add_argument("--strict", action="store_true", help="Fail on the first malformed record without publishing results")
+    parser.add_argument('--no-banner', action='store_true', help='Hide the terminal artwork; progress and results remain visible')
+    parser.add_argument('--no-colour', '--no-color', action='store_true', help='Disable ANSI colours; also respects NO_COLOR')
     args = parser.parse_args(argv)
     if not args.inputs and not args.wordlist:
         parser.error("Provide potfile inputs or --wordlist")
+    ui = TerminalUI(no_banner=args.no_banner, no_colour=args.no_colour)
+    ui.banner(VERSION)
     try:
         files = discover(args.inputs, not args.no_recursive) if args.inputs else []
         wordlists = discover(args.wordlist, not args.no_recursive) if args.wordlist else []
         if args.normalize:
             from normalize_inputs import normalize_files
-            result, audit = normalize_files(files+wordlists, args.output_root, args.input_encoding, args.line_endings, args.cr_is_newline, wordlists)
+            result, audit = normalize_files(files+wordlists, args.output_root, args.input_encoding, args.line_endings, args.cr_is_newline, wordlists, on_progress=ui.update)
+            ui.done('Normalization complete; source files unchanged')
             print(f'potofgold {VERSION}: normalized {len(audit["sources"])} files without modifying sources')
-            print(f'Results: {result}')
+            print('Results: ' + safe_text(result))
             return 0
         if args.input_encoding != 'auto' or args.line_endings != 'lf' or args.cr_is_newline:
             raise ValueError('Encoding/line-ending conversion options require --normalize')
         result, summary = build(files, args.output_root, args.separator.encode("utf-8"), args.password_field,
-                                args.strict, progress=lambda message: print(message, file=sys.stderr, flush=True), wordlists=wordlists, dialect=args.format)
+                                args.strict, wordlists=wordlists, dialect=args.format, on_progress=ui.update)
+    except KeyboardInterrupt:
+        ui.error('Cancelled')
+        return 130
     except (OSError, ValueError, LookupError, sqlite3.Error) as error:
-        print(f"potofgold: {error}", file=sys.stderr)
+        ui.error(error)
         return 1
+    ui.done('Cleanup complete; source files unchanged')
     print(f"potofgold {VERSION}: {summary['valid_records']:,} records -> {summary['unique_entries']:,} unique entries, {summary['unique_passwords']:,} unique passwords")
     print(f"Rejected: {summary['rejected_records']:,}; conflicting hashes: {summary['conflicting_hashes']:,}")
     print(f"Additional plaintext records: {summary['wordlist_records']:,}")
-    print(f"Results: {result}")
+    print('Results: ' + safe_text(result))
     return 0
 
 

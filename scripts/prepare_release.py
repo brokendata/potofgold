@@ -8,11 +8,13 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
-    '.gitignore', 'README.md', 'CHANGELOG.md', 'potofgold.py',
+    '.gitignore', 'README.md', 'CHANGELOG.md', 'potofgold.py', 'terminal_ui.py',
     'potfile_parser.py', 'potfile_io.py', 'normalize_inputs.py',
     'tests/test_potofgold.py', 'tests/test_potfile_parser.py',
     'tests/test_potfile_io.py', 'tests/test_normalize_inputs.py',
     'scripts/prepare_release.py', 'assets/potofgold-logo.png',
+    'scripts/build_terminal_demo.py', 'tests/test_terminal_ui.py',
+    'assets/terminal-demo.gif', 'assets/terminal-demo.cast',
     'sample/README.md', 'sample/recovery.potfile',
     'sample/duplicates.potfile.old', 'sample/demo-passwords.txt',
 )
@@ -40,6 +42,10 @@ def main():
             if not data.startswith(b'\x89PNG\r\n\x1a\n'):
                 raise ValueError(f'Invalid screenshot PNG: {name}')
             texts = []  # Screenshots also require visual review.
+        elif path.suffix == '.gif':
+            if not data.startswith((b'GIF87a', b'GIF89a')):
+                raise ValueError(f'Invalid animation GIF: {name}')
+            texts = []  # Generated only from reviewed synthetic sample output.
         elif path.suffix == '.xlsx':
             with ZipFile(io.BytesIO(data)) as workbook:
                 texts = [workbook.read(item).decode('utf-8') for item in workbook.namelist()
