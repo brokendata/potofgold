@@ -12,7 +12,7 @@ FILES = (
     'potfile_parser.py', 'potfile_io.py', 'normalize_inputs.py',
     'tests/test_potofgold.py', 'tests/test_potfile_parser.py',
     'tests/test_potfile_io.py', 'tests/test_normalize_inputs.py',
-    'scripts/prepare_release.py',
+    'scripts/prepare_release.py', 'assets/potofgold-logo.png',
     'sample/README.md', 'sample/recovery.potfile',
     'sample/duplicates.potfile.old', 'sample/demo-passwords.txt',
 )

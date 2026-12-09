@@ -1,4 +1,6 @@
-# 🪙 potofgold
+![pot of gold — terminal pot with gold and hex bytes](assets/potofgold-logo.png)
+
+# potofgold
 
 **Clean potfiles. Keep the bytes. Find the gold.**
 
